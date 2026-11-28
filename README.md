@@ -4,4 +4,4 @@ A tiny, client side tool that retrieves the timestamp from Tiktok video and phot
 
 Based on research by Ryan Benson https://dfir.blog/tinkering-with-tiktok-timestamps/. 
 
-Use it on Github Pages here: https://bellingcat.github.io/tiktok-timestamp/
+Use it on Github Pages here: https://mastratisi.github.io/tiktok-timestamp/
