@@ -7,27 +7,71 @@
         font-family: "Helvetica", Arial, sans-serif;
         font-size: 18px;
       }
-      button, input {
-          font-size: 16px;
+      button, input, textarea {
+        font-size: 16px;
+        font-family: inherit;
       }
       .form {
-          margin-bottom: 1em;
+        margin-bottom: 1em;
+      }
+      hr {
+        margin: 1.5em 0;
+        border: 0;
+        border-top: 1px solid #ccc;
+      }
+      .batch-section textarea {
+        display: block;
+        width: 100%;
+        max-width: 720px;
+        height: 150px;
+        margin: 0.5em 0;
+        padding: 0.5em;
+        box-sizing: border-box;
+      }
+      .batch-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5em;
+        align-items: center;
+        margin-bottom: 1em;
+      }
+      .copy-status {
+        font-size: 14px;
+        color: #2e7d32;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        max-width: 900px;
+        font-size: 15px;
+      }
+      th, td {
+        border: 1px solid #ccc;
+        padding: 0.4em 0.6em;
+        text-align: left;
+      }
+      th {
+        background-color: #f5f5f5;
+      }
+      td.error {
+        color: #c62828;
       }
     </style>
   </head>
   <body>
     <script>
-      function getVidId() {
-        const tiktokUrl= document.querySelector("#url").value;
+      let batchResults = [];
+
+      function getPostId(tiktokUrl) {
         // This regex should be safe as "Only letters, numbers, underscores, or periods are allowed" in TikTok usernames.
-        const regex = /(?<=\/video\/)(.*?)(?=$|[^0-9])/;
-        const vidId = regex.exec(tiktokUrl)[0];
-        return vidId;
+        const regex = /\/(?:video|photo)\/([0-9]+)/;
+        const match = regex.exec(tiktokUrl);
+        return match ? match[1] : null;
       }
 
-      function extractUnixTimestamp(vidId) {
-        // BigInt needed as we need to treat vidId as 64 bit decimal. This reduces browser support.
-        const asBinary = BigInt(vidId).toString(2);
+      function extractUnixTimestamp(postId) {
+        // BigInt needed as we need to treat postId as 64 bit decimal. This reduces browser support.
+        const asBinary = BigInt(postId).toString(2);
         const first31Chars = asBinary.slice(0, 31);
         const timestamp = parseInt(first31Chars, 2);
         return timestamp;
@@ -36,26 +80,163 @@
       function unixTimestampToHumanDate(timestamp) {
         const milliseconds = timestamp * 1000;
         const dateObject = new Date(milliseconds);
-        const humanDateFormat = dateObject.toUTCString()+" (UTC)";
+        const humanDateFormat = dateObject.toUTCString() + " (UTC)";
         return humanDateFormat;
       }
 
+      function unixTimestampToExcelDate(timestamp) {
+        const dateObject = new Date(timestamp * 1000);
+        // YYYY-MM-DD HH:MM:SS (UTC) is natively parsed as a date/time by Excel and Google Sheets.
+        return dateObject.toISOString().replace("T", " ").slice(0, 19);
+      }
+
       function getDate() {
-        const vidId = getVidId();
-        const unixTimestamp = extractUnixTimestamp(vidId);
+        const tiktokUrl = document.querySelector("#url").value;
+        const postId = getPostId(tiktokUrl);
+        if (!postId) {
+          document.querySelector("#date").textContent = "Invalid TikTok URL";
+          return;
+        }
+        const unixTimestamp = extractUnixTimestamp(postId);
         const humanDateFormat = unixTimestampToHumanDate(unixTimestamp);
         document.querySelector("#date").textContent = humanDateFormat;
+      }
+
+      function getBatchDates() {
+        const rawInput = document.querySelector("#batch-urls").value;
+        const lines = rawInput
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+
+        batchResults = lines.map((url) => {
+          const postId = getPostId(url);
+          if (!postId) {
+            return { url, date: "Invalid TikTok URL", isError: true };
+          }
+          const unixTimestamp = extractUnixTimestamp(postId);
+          return {
+            url,
+            date: unixTimestampToExcelDate(unixTimestamp),
+            isError: false,
+          };
+        });
+
+        renderBatchResults();
+      }
+
+      function renderBatchResults() {
+        const tbody = document.querySelector("#batch-table-body");
+        const table = document.querySelector("#batch-table");
+        const copyTableBtn = document.querySelector("#copy-table-btn");
+        const copyDatesBtn = document.querySelector("#copy-dates-btn");
+        const statusEl = document.querySelector("#copy-status");
+
+        tbody.textContent = "";
+        statusEl.textContent = "";
+
+        if (batchResults.length === 0) {
+          table.hidden = true;
+          copyTableBtn.disabled = true;
+          copyDatesBtn.disabled = true;
+          return;
+        }
+
+        for (const row of batchResults) {
+          const tr = document.createElement("tr");
+
+          const urlTd = document.createElement("td");
+          urlTd.textContent = row.url;
+
+          const dateTd = document.createElement("td");
+          dateTd.textContent = row.date;
+          if (row.isError) {
+            dateTd.className = "error";
+          }
+
+          tr.appendChild(urlTd);
+          tr.appendChild(dateTd);
+          tbody.appendChild(tr);
+        }
+
+        table.hidden = false;
+        copyTableBtn.disabled = false;
+        copyDatesBtn.disabled = false;
+      }
+
+      function copyToClipboard(text, message) {
+        const statusEl = document.querySelector("#copy-status");
+        const onSuccess = () => {
+          statusEl.textContent = message;
+        };
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onSuccess).catch(() => {
+            fallbackCopy(text, onSuccess);
+          });
+        } else {
+          fallbackCopy(text, onSuccess);
+        }
+      }
+
+      function fallbackCopy(text, onSuccess) {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+        onSuccess();
+      }
+
+      function copyBatchTable() {
+        if (batchResults.length === 0) return;
+        const header = "URL\tUploaded (UTC)";
+        const rows = batchResults.map(
+          (row) => `${row.url.replace(/\t/g, " ")}\t${row.date}`
+        );
+        copyToClipboard([header, ...rows].join("\n"), "Copied table (tab-separated) for Excel!");
+      }
+
+      function copyBatchDatesOnly() {
+        if (batchResults.length === 0) return;
+        const rows = batchResults.map((row) => row.date);
+        copyToClipboard(rows.join("\n"), "Copied dates column for Excel!");
       }
     </script>
 
     <div class="form">
-      <label for="url">Tiktok video URL:</label>
+      <label for="url">Tiktok video or photo URL:</label>
       <input type="text" id="url" name="url" />
       <button onclick="getDate()">Get uploaded date</button>
     </div>
     <div class="output">
       <span id="label">Uploaded on: </span>
       <span id="date"></span>
+    </div>
+
+    <hr />
+
+    <div class="batch-section">
+      <label for="batch-urls">Batch mode (one Tiktok video or photo URL per line):</label>
+      <textarea id="batch-urls" name="batch-urls" placeholder="https://www.tiktok.com/@user/video/...&#10;https://www.tiktok.com/@user/photo/..."></textarea>
+      <div class="batch-actions">
+        <button onclick="getBatchDates()">Get uploaded dates</button>
+        <button id="copy-table-btn" onclick="copyBatchTable()" disabled>Copy table for Excel</button>
+        <button id="copy-dates-btn" onclick="copyBatchDatesOnly()" disabled>Copy dates only</button>
+        <span id="copy-status" class="copy-status"></span>
+      </div>
+      <table id="batch-table" hidden>
+        <thead>
+          <tr>
+            <th>URL</th>
+            <th>Uploaded (UTC)</th>
+          </tr>
+        </thead>
+        <tbody id="batch-table-body"></tbody>
+      </table>
     </div>
   </body>
 </html>
